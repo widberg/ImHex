@@ -87,13 +87,21 @@ namespace hex::plugin::builtin {
             auto address = data.at("address").get<u64>();
             auto size = data.at("size").get<u64>();
 
-            size = std::min<size_t>(size, 16_MiB);
-
             auto provider = ImHexApi::Provider::get();
             if (provider == nullptr)
                 throw std::runtime_error("No data source is currently open. Open a file first.");
 
-            std::vector<u8> buffer(std::min(size, provider->getActualSize() - address));
+            const auto actualSize = provider->getActualSize();
+
+            // Clamp the requested range to the data source, guarding against an address
+            // past the end (which would underflow actualSize - address).
+            size = std::min<u64>(size, 16_MiB);
+            if (address < actualSize)
+                size = std::min<u64>(size, actualSize - address);
+            else
+                size = 0;
+
+            std::vector<u8> buffer(size);
             provider->read(address, buffer.data(), buffer.size());
 
             auto base64 = crypt::encode64(buffer);
