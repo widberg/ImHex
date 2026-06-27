@@ -33,6 +33,7 @@
 #include <popups/popup_file_chooser.hpp>
 
 #include <chrono>
+#include <stdexcept>
 
 #include <wolv/io/file.hpp>
 #include <wolv/io/fs.hpp>
@@ -2701,6 +2702,8 @@ namespace hex::plugin::builtin {
 
         ContentRegistry::MCP::registerTool(romfs::get("mcp/tools/execute_pattern_code.json").string(), [this](const nlohmann::json &data) -> nlohmann::json {
             auto provider = ImHexApi::Provider::get();
+            if (provider == nullptr)
+                throw std::runtime_error("No data source is currently open. Open a file first.");
 
             auto sourceCode = data.at("source_code").get<std::string>();
 
@@ -2729,6 +2732,8 @@ namespace hex::plugin::builtin {
             std::ignore = data;
 
             auto provider = ImHexApi::Provider::get();
+            if (provider == nullptr)
+                throw std::runtime_error("No data source is currently open. Open a file first.");
 
             // Wait until evaluation has finished
             while (m_runningEvaluators > 0) {
@@ -2753,6 +2758,8 @@ namespace hex::plugin::builtin {
             std::ignore = data;
 
             auto provider = ImHexApi::Provider::get();
+            if (provider == nullptr)
+                throw std::runtime_error("No data source is currently open. Open a file first.");
 
             // Wait until evaluation has finished
             while (m_runningEvaluators > 0) {

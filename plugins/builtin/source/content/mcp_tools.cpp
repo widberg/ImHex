@@ -5,6 +5,8 @@
 #include <romfs/romfs.hpp>
 #include <wolv/literals.hpp>
 
+#include <stdexcept>
+
 namespace hex::plugin::builtin {
 
     using namespace wolv::literals;
@@ -68,8 +70,12 @@ namespace hex::plugin::builtin {
                 }
             }
 
+            auto *currentProvider = ImHexApi::Provider::get();
+            if (currentProvider == nullptr)
+                throw std::runtime_error("No data source is currently open.");
+
             nlohmann::json result = {
-                { "selected_handle", ImHexApi::Provider::get()->getID() }
+                { "selected_handle", currentProvider->getID() }
             };
             return mcp::StructuredContent {
                 .text = result.dump(),
@@ -84,6 +90,9 @@ namespace hex::plugin::builtin {
             size = std::min<size_t>(size, 16_MiB);
 
             auto provider = ImHexApi::Provider::get();
+            if (provider == nullptr)
+                throw std::runtime_error("No data source is currently open. Open a file first.");
+
             std::vector<u8> buffer(std::min(size, provider->getActualSize() - address));
             provider->read(address, buffer.data(), buffer.size());
 
