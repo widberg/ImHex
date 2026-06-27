@@ -23,7 +23,9 @@ namespace hex::mcp {
 
         while (true) {
             std::string request;
-            std::getline(input, request);
+
+            if (!std::getline(input, request))
+                break;
 
             if (ImHexApi::System::isMainInstance()) {
                 JsonRpc response(request);
