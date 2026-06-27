@@ -37,7 +37,7 @@ namespace hex::mcp {
 
     private:
         std::string m_request;
-        std::optional<int> m_id;
+        std::optional<nlohmann::json> m_id;
 
         struct Error {
             ErrorCode code;

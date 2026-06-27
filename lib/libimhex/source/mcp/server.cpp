@@ -36,12 +36,12 @@ namespace hex::mcp {
             // Validate JSON-RPC request
             if (!request.contains("jsonrpc") || request["jsonrpc"] != "2.0" ||
                 !request.contains("method") || !request["method"].is_string()) {
-                m_id = request.contains("id") ? std::optional(request["id"].get<int>()) : std::nullopt;
+                m_id = request.contains("id") ? std::optional(request["id"]) : std::nullopt;
 
                 return createErrorMessage(ErrorCode::InvalidRequest, "Invalid Request");
             }
 
-            m_id = request.contains("id") ? std::optional(request["id"].get<int>()) : std::nullopt;
+            m_id = request.contains("id") ? std::optional(request["id"]) : std::nullopt;
 
             // Return a user-specified error if set
             if (m_error.has_value()) {
