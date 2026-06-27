@@ -30,14 +30,14 @@ namespace hex::mcp {
             if (ImHexApi::System::isMainInstance()) {
                 JsonRpc response(request);
                 response.setError(JsonRpc::ErrorCode::InternalError, "No other instance of ImHex is running. Make sure that you have ImHex open already.");
-                output << response.execute([](auto, auto){ return nlohmann::json::object(); }).value_or("") << '\n';
+                output << response.execute([](auto, auto){ return nlohmann::json::object(); }).value_or("") << '\n' << std::flush;
                 continue;
             }
 
             client.writeString(request);
             auto response = client.readBytesUntil(0x00);
             if (!response.empty() && response.front() != 0x00)
-                output << std::string(response.begin(), response.end()) << std::endl;
+                output << std::string(response.begin(), response.end()) << '\n' << std::flush;
 
             if (!client.isConnected())
                 break;
