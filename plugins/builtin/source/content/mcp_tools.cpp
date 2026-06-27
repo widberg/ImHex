@@ -6,8 +6,12 @@
 #include <romfs/romfs.hpp>
 #include <wolv/literals.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <future>
+#include <memory>
 #include <stdexcept>
+#include <thread>
 
 namespace hex::plugin::builtin {
 
@@ -43,20 +47,55 @@ namespace hex::plugin::builtin {
         ContentRegistry::MCP::registerTool(romfs::get("mcp/tools/open_file.json").string(), [](const nlohmann::json &data) -> nlohmann::json {
             auto filePath = data.at("file_path").get<std::string>();
 
-            auto provider = ImHexApi::Provider::createProvider("hex.builtin.provider.file", true);
-            if (auto *fileProvider = dynamic_cast<FileProvider*>(provider.get()); fileProvider != nullptr) {
-                fileProvider->setPath(filePath);
+            // Create and open the provider on the main thread (the provider list is GUI-owned).
+            auto provider = runOnMainThread([&]() -> std::shared_ptr<prv::Provider> {
+                auto provider = ImHexApi::Provider::createProvider("hex.builtin.provider.file", true);
+                auto *fileProvider = dynamic_cast<FileProvider*>(provider.get());
+                if (fileProvider == nullptr)
+                    return nullptr;
 
+                fileProvider->setPath(filePath);
                 ImHexApi::Provider::openProvider(provider);
+
+                return provider;
+            });
+
+            if (provider == nullptr)
+                throw std::runtime_error("Failed to create file provider.");
+
+            // openProvider opens the file asynchronously and removes the provider again on
+            // failure, so wait until it either becomes available or is removed.
+            using namespace std::chrono_literals;
+            const auto deadline = std::chrono::steady_clock::now() + 30s;
+            while (true) {
+                auto status = runOnMainThread([&]() -> int {
+                    if (provider->isAvailable())
+                        return 1;   // opened successfully
+
+                    const auto providers = ImHexApi::Provider::getProviders();
+                    if (std::ranges::find(providers, provider.get()) == providers.end())
+                        return -1;  // open failed and the provider was removed
+
+                    return 0;       // still opening
+                });
+
+                if (status == 1)
+                    break;
+                if (status == -1 || std::chrono::steady_clock::now() >= deadline)
+                    throw std::runtime_error("Failed to open file '" + filePath + "'.");
+
+                std::this_thread::sleep_for(50ms);
             }
 
-            nlohmann::json result = {
-                { "handle", provider->getID() },
-                { "name", provider->getName() },
-                { "type", provider->getTypeName().get() },
-                { "size", provider->getSize() },
-                { "is_writable", provider->isWritable() }
-            };
+            auto result = runOnMainThread([&]() -> nlohmann::json {
+                return nlohmann::json {
+                    { "handle", provider->getID() },
+                    { "name", provider->getName() },
+                    { "type", provider->getTypeName().get() },
+                    { "size", provider->getSize() },
+                    { "is_writable", provider->isWritable() }
+                };
+            });
 
             return mcp::StructuredContent {
                 .text = result.dump(),
