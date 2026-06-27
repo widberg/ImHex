@@ -2709,9 +2709,17 @@ namespace hex::plugin::builtin {
 
             this->evaluatePattern(sourceCode, provider);
 
-            // Wait until evaluation has finished
-            while (m_runningEvaluators > 0) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(100ll));
+            // Wait until evaluation has finished, aborting if it runs too long so that a
+            // runaway pattern can't wedge the single MCP worker thread indefinitely.
+            {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                while (m_runningEvaluators > 0) {
+                    if (std::chrono::steady_clock::now() >= deadline) {
+                        ContentRegistry::PatternLanguage::getRuntime().abort();
+                        throw std::runtime_error("Pattern evaluation timed out.");
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100ll));
+                }
             }
 
             auto lock = std::scoped_lock(ContentRegistry::PatternLanguage::getRuntimeLock());
@@ -2735,9 +2743,17 @@ namespace hex::plugin::builtin {
             if (provider == nullptr)
                 throw std::runtime_error("No data source is currently open. Open a file first.");
 
-            // Wait until evaluation has finished
-            while (m_runningEvaluators > 0) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(100ll));
+            // Wait until evaluation has finished, aborting if it runs too long so that a
+            // runaway pattern can't wedge the single MCP worker thread indefinitely.
+            {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                while (m_runningEvaluators > 0) {
+                    if (std::chrono::steady_clock::now() >= deadline) {
+                        ContentRegistry::PatternLanguage::getRuntime().abort();
+                        throw std::runtime_error("Pattern evaluation timed out.");
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100ll));
+                }
             }
 
             auto lock = std::scoped_lock(ContentRegistry::PatternLanguage::getRuntimeLock());
@@ -2761,9 +2777,17 @@ namespace hex::plugin::builtin {
             if (provider == nullptr)
                 throw std::runtime_error("No data source is currently open. Open a file first.");
 
-            // Wait until evaluation has finished
-            while (m_runningEvaluators > 0) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(100ll));
+            // Wait until evaluation has finished, aborting if it runs too long so that a
+            // runaway pattern can't wedge the single MCP worker thread indefinitely.
+            {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                while (m_runningEvaluators > 0) {
+                    if (std::chrono::steady_clock::now() >= deadline) {
+                        ContentRegistry::PatternLanguage::getRuntime().abort();
+                        throw std::runtime_error("Pattern evaluation timed out.");
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100ll));
+                }
             }
 
             auto lock = std::scoped_lock(ContentRegistry::PatternLanguage::getRuntimeLock());
