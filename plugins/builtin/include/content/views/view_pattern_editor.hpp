@@ -13,6 +13,9 @@
 #include <hex/helpers/magic.hpp>
 #include <ui/pattern_drawer.hpp>
 
+#include <mutex>
+#include <thread>
+
  namespace pl::ptrn { class Pattern; }
 
 namespace hex::plugin::builtin {
@@ -170,6 +173,10 @@ namespace hex::plugin::builtin {
         bool m_openFindReplacePopUp = false;
         bool m_openGotoLinePopUp = false;
         std::map<std::fs::path, std::string> m_patternNames;
+        std::mutex m_patternNamesMutex;
+        // Resolves pattern display names in the background; declared after the data it
+        // writes so it is stopped and joined before that data is destroyed.
+        std::jthread m_patternNameResolver;
         PerProvider<bool> m_patternFileDirty;
         PerProvider<bool> m_patternFileInitialized;
 
@@ -221,6 +228,9 @@ namespace hex::plugin::builtin {
         void handleFileChange(prv::Provider *provider);
 
         void openPatternFile(bool trackFile);
+        std::vector<std::fs::path> enumeratePatternFiles(const std::vector<std::fs::path> &basePaths) const;
+        void resolvePatternNames(std::vector<std::fs::path> paths, std::stop_token stopToken);
+        void startPatternNameResolution(std::vector<std::fs::path> paths);
         void savePatternToCurrentFile(bool trackFile);
         void savePatternAsNewFile(bool trackFile);
 

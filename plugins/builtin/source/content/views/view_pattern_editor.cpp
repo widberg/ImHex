@@ -32,8 +32,12 @@
 #include <popups/popup_question.hpp>
 #include <popups/popup_file_chooser.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <mutex>
 #include <stdexcept>
+#include <thread>
 
 #include <wolv/io/file.hpp>
 #include <wolv/io/fs.hpp>
@@ -352,6 +356,10 @@ namespace hex::plugin::builtin {
         registerEvents();
         registerMenuItems();
         registerHandlers();
+
+        // Resolve the import dialog's display names in the background so the dialog opens
+        // instantly instead of reading and lexing every pattern file when it's first shown.
+        this->startPatternNameResolution(this->enumeratePatternFiles(paths::Patterns.read()));
 
         // Initialize the text editor with some basic help text
         m_textEditor.setOnCreateCallback([this](auto *provider, ui::TextEditor &editor) {
@@ -2826,11 +2834,7 @@ namespace hex::plugin::builtin {
         });
     }
 
-    void ViewPatternEditor::openPatternFile(bool trackFile) {
-        auto provider = ImHexApi::Provider::get();
-        if (provider == nullptr)
-            return;
-        const auto basePaths = paths::Patterns.read();
+    std::vector<std::fs::path> ViewPatternEditor::enumeratePatternFiles(const std::vector<std::fs::path> &basePaths) const {
         std::vector<std::fs::path> paths;
 
         for (const auto &imhexPath : basePaths) {
@@ -2843,38 +2847,90 @@ namespace hex::plugin::builtin {
             }
         }
 
-        auto createRuntime = [provider] {
-            auto runtime = std::make_shared<pl::PatternLanguage>();
-            ContentRegistry::PatternLanguage::configureRuntime(*runtime, provider);
+        return paths;
+    }
 
-            return runtime;
-        };
+    void ViewPatternEditor::startPatternNameResolution(std::vector<std::fs::path> paths) {
+        // Reassigning requests a stop on and joins the previous resolver. It checks the
+        // stop token between files, so it returns promptly, and names already resolved
+        // stay cached, so the new pass only does work for files we haven't named yet.
+        m_patternNameResolver = std::jthread([this, paths = std::move(paths)](std::stop_token stopToken) mutable {
+            this->resolvePatternNames(std::move(paths), stopToken);
+        });
+    }
+
+    void ViewPatternEditor::openPatternFile(bool trackFile) {
+        auto provider = ImHexApi::Provider::get();
+        if (provider == nullptr)
+            return;
+
+        const auto basePaths = paths::Patterns.read();
+        const auto paths = enumeratePatternFiles(basePaths);
+
+        // (Re)start background name resolution only if some files still need names (e.g.
+        // patterns added since the last scan). The popup opens immediately regardless, and
+        // any new descriptions fill in live. Don't hold the lock across the call: it joins
+        // the previous resolver, which itself takes the lock.
+        bool hasUnresolvedNames;
+        {
+            std::scoped_lock lock(m_patternNamesMutex);
+            hasUnresolvedNames = std::ranges::any_of(paths, [this](const auto &path) {
+                return !m_patternNames.contains(path);
+            });
+        }
+        if (hasUnresolvedNames)
+            this->startPatternNameResolution(paths);
 
         ui::PopupNamedFileChooser::open(
             basePaths, paths, std::vector<hex::fs::ItemFilter>{ { "Pattern File", "hexpat" } }, false,
-            [this, runtime = createRuntime()](const std::fs::path &path, const std::fs::path &adjustedPath) mutable -> std::string {
-                if (auto it = m_patternNames.find(path); it != m_patternNames.end()) {
+            [this](const std::fs::path &path, const std::fs::path &adjustedPath) -> std::string {
+                std::scoped_lock lock(m_patternNamesMutex);
+                if (auto it = m_patternNames.find(path); it != m_patternNames.end())
                     return it->second;
-                }
 
-                const auto fileName = wolv::util::toUTF8String(adjustedPath.filename());
-
-                wolv::io::File file(path, wolv::io::File::Mode::Read);
-
-                const auto pragmaValues = runtime->getPragmaValues(file.readString());
-                if (auto it = pragmaValues.find("description"); it != pragmaValues.end() && !it->second.empty()) {
-                    m_patternNames[path] = fmt::format("{} ({})", it->second, fileName);
-                } else {
-                    m_patternNames[path] = fileName;
-                }
-
-                return m_patternNames[path];
+                return wolv::util::toUTF8String(adjustedPath.filename());
             },
             [this, provider, trackFile](const std::fs::path &path) {
                 this->loadPatternFile(path, provider, trackFile);
                 AchievementManager::unlockAchievement("hex.builtin.achievement.patterns", "hex.builtin.achievement.patterns.load_existing.name");
             }
         );
+    }
+
+    void ViewPatternEditor::resolvePatternNames(std::vector<std::fs::path> paths, std::stop_token stopToken) {
+        // getPragmaValues() only lexes, so a bare runtime (no include setup) is enough.
+        pl::PatternLanguage runtime(false);
+
+        for (const auto &path : paths) {
+            if (stopToken.stop_requested())
+                return;
+
+            {
+                std::scoped_lock lock(m_patternNamesMutex);
+                if (m_patternNames.contains(path))
+                    continue;
+            }
+
+            wolv::io::File file(path, wolv::io::File::Mode::Read);
+            if (!file.isValid())
+                continue;
+
+            const auto fileName = wolv::util::toUTF8String(path.filename());
+
+            // Pragmas live at the top of pattern files, so only read and lex the head
+            // instead of the whole file (some are tens of KiB).
+            constexpr static size_t PragmaScanSize = 0x4000;
+            const auto pragmaValues = runtime.getPragmaValues(file.readString(PragmaScanSize));
+
+            std::string name;
+            if (auto it = pragmaValues.find("description"); it != pragmaValues.end() && !it->second.empty())
+                name = fmt::format("{} ({})", it->second, fileName);
+            else
+                name = fileName;
+
+            std::scoped_lock lock(m_patternNamesMutex);
+            m_patternNames[path] = std::move(name);
+        }
     }
 
     void ViewPatternEditor::savePatternAsNewFile(bool trackFile) {
