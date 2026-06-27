@@ -28,8 +28,13 @@ namespace hex::ui {
             for (const auto &path : files) {
                 std::fs::path adjustedPath;
                 for (const auto &basePath : basePaths) {
-                    if (isSubpath(basePath, path)) {
-                        adjustedPath = std::fs::relative(path, basePath);
+                    // Compute the relative path lexically. These are already absolute paths
+                    // from the same enumeration, so std::fs::relative()'s filesystem
+                    // canonicalization (which opens every component of every path, for every
+                    // file) is both unnecessary and extremely slow.
+                    auto relativePath = path.lexically_relative(basePath);
+                    if (!relativePath.empty() && relativePath.native()[0] != '.') {
+                        adjustedPath = std::move(relativePath);
                         break;
                     }
                 }
@@ -123,13 +128,6 @@ namespace hex::ui {
         }
 
         virtual std::string getEntryName(const std::fs::path &path) = 0;
-
-    private:
-        static bool isSubpath(const std::fs::path &basePath, const std::fs::path &path) {
-            auto relativePath = std::fs::relative(path, basePath);
-
-            return !relativePath.empty() && relativePath.native()[0] != '.';
-        }
 
     private:
         std::string m_filter;
